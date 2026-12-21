@@ -192,6 +192,21 @@ h1 { font-size: clamp(26px, 4.4vw, 36px); line-height: 1.1; letter-spacing: -.02
 .hrow .p { text-align: right; }
 .hrow .track { height: 8px; }
 
+
+.copy-btn { border: 0; background: transparent; color: var(--accent); font: 600 13px/1 var(--f-body); padding: 8px 6px; margin: -6px -4px -6px 0; border-radius: 6px; cursor: pointer; }
+.copy-btn:hover { background: var(--surface-2); }
+.copy-btn[aria-expanded="true"] { background: var(--accent-soft); }
+.copy-panel { padding: 10px 12px 12px; background: var(--surface-2); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.copy-panel[hidden] { display: none; }
+.copy-title { margin: 0; font-size: 13px; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 36px; min-width: 48px; padding: 0 10px; border: 1px solid var(--line); background: var(--surface); border-radius: 99px; cursor: pointer; font-size: 13px; font-weight: 500; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.panel-actions .btn { min-height: 36px; font-size: 13px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+
 @media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
 </style>
 
@@ -281,6 +296,8 @@ h1 { font-size: clamp(26px, 4.4vw, 36px); line-height: 1.1; letter-spacing: -.02
   var col = null;
   var chain = Promise.resolve();
   var flashTimer = null;
+  var seq = 0;
+  function nextStamp() { return Date.now() + (seq++ % 1000) / 1000; }
 
   function run(op) {
     chain = chain.then(op).catch(function (e) {
@@ -307,14 +324,14 @@ h1 { font-size: clamp(26px, 4.4vw, 36px); line-height: 1.1; letter-spacing: -.02
     s.textContent = text;
     s.classList.toggle("warn", !!warn);
   }
-  function flash(msg) {
-    setStatus(msg, true);
+  function flash(msg, ok) {
+    setStatus(msg, !ok);
     clearTimeout(flashTimer);
     flashTimer = setTimeout(function () { setStatus(baseStatus(), mode === "error"); }, 5000);
   }
 
   function addTask(week, day, text) {
-    var t = { week: week, day: day, text: text, done: false, created: Date.now() };
+    var t = { week: week, day: day, text: text, done: false, created: nextStamp() };
     if (mode === "cloud") return run(function () { return col.add(t); });
     t.id = newId();
     tasks.push(t);
@@ -388,7 +405,71 @@ h1 { font-size: clamp(26px, 4.4vw, 36px); line-height: 1.1; letter-spacing: -.02
     var head = el("header", "day-head");
     var dd = el("span", "dd");
     var dc = el("span", "dc");
-    head.append(el("span", "dn", name), dd, dc);
+    var copyBtn = el("button", "copy-btn", "Copia");
+    copyBtn.type = "button";
+    copyBtn.setAttribute("aria-expanded", "false");
+    copyBtn.setAttribute("aria-label", "Copia le attività di " + DAYS_LONG[d] + " su altri giorni");
+    head.append(el("span", "dn", name), dd, dc, copyBtn);
+
+    var panel = el("div", "copy-panel");
+    panel.hidden = true;
+    panel.append(el("p", "copy-title", "Copia le attività di " + DAYS_LONG[d] + " su:"));
+    var chips = el("div", "chips");
+    var chipBtns = [];
+    DAYS.forEach(function (n2, e) {
+      if (e === d) return;
+      var c = el("button", "chip", n2);
+      c.type = "button";
+      c.dataset.day = e;
+      c.setAttribute("aria-pressed", "false");
+      c.addEventListener("click", function () {
+        c.setAttribute("aria-pressed", c.getAttribute("aria-pressed") === "true" ? "false" : "true");
+      });
+      chips.append(c);
+      chipBtns.push(c);
+    });
+    var actions = el("div", "panel-actions");
+    var allBtn = el("button", "btn", "Tutti gli altri");
+    allBtn.type = "button";
+    allBtn.addEventListener("click", function () {
+      chipBtns.forEach(function (c) { c.setAttribute("aria-pressed", "true"); });
+    });
+    var goBtn = el("button", "btn primary", "Copia");
+    goBtn.type = "button";
+    function closePanel() {
+      panel.hidden = true;
+      copyBtn.setAttribute("aria-expanded", "false");
+      chipBtns.forEach(function (c) { c.setAttribute("aria-pressed", "false"); });
+    }
+    goBtn.addEventListener("click", function () {
+      var targets = chipBtns.filter(function (c) { return c.getAttribute("aria-pressed") === "true"; })
+        .map(function (c) { return Number(c.dataset.day); });
+      if (!targets.length) { flash("Scegli almeno un giorno su cui copiare."); return; }
+      var wk = iso(weekStart);
+      var src = tasks.filter(function (t) { return t.week === wk && t.day === d; }).sort(byCreated);
+      if (!src.length) { flash("Non ci sono attività da copiare da " + DAYS_LONG[d] + "."); return; }
+      var added = 0;
+      targets.forEach(function (e) {
+        var have = {};
+        tasks.forEach(function (t) { if (t.week === wk && t.day === e) have[t.text.toLowerCase()] = true; });
+        src.forEach(function (t) {
+          if (have[t.text.toLowerCase()]) return;
+          addTask(wk, e, t.text);
+          added++;
+        });
+      });
+      closePanel();
+      flash(added ? "Copiate " + added + (added === 1 ? " attività." : " attività.") : "Erano già tutte presenti.", true);
+    });
+    var cancelBtn = el("button", "btn", "Annulla");
+    cancelBtn.type = "button";
+    cancelBtn.addEventListener("click", closePanel);
+    actions.append(allBtn, goBtn, cancelBtn);
+    panel.append(chips, actions);
+    copyBtn.addEventListener("click", function () {
+      if (panel.hidden) { panel.hidden = false; copyBtn.setAttribute("aria-expanded", "true"); }
+      else closePanel();
+    });
     var ul = el("ul", "list");
     var form = el("form", "add");
     form.setAttribute("autocomplete", "off");
@@ -411,7 +492,7 @@ h1 { font-size: clamp(26px, 4.4vw, 36px); line-height: 1.1; letter-spacing: -.02
       addTask(iso(weekStart), d, v);
       inp.value = "";
     });
-    sec.append(head, ul, form);
+    sec.append(head, panel, ul, form);
     board.append(sec);
     cols.push(sec); lists.push(ul); dds.push(dd); counts.push(dc); inputs.push(inp);
   });
